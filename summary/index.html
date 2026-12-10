@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nand2Tetris 學期總結：從電到無限畫面</title>
+  <style>
+    :root {
+      --bg: #05070e;
+      --glass: rgba(9, 13, 25, 0.72);
+      --glass-border: rgba(255, 255, 255, 0.14);
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #f59e0b;
+      --accent-rgb: 245, 158, 11;
+      --sans: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      line-height: 1.6;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 視窗最頂端 2px 發光進度條 */
+    .top-progress {
+      position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 60;
+      background: rgba(255, 255, 255, 0.08); pointer-events: none;
+    }
+    .top-progress-fill {
+      height: 100%; width: 100%; transform-origin: left center; transform: scaleX(0);
+      background: var(--accent);
+      box-shadow: 0 0 12px var(--accent), 0 0 4px #ffffff;
+    }
+
+    /* 全螢幕沉浸式畫布 */
+    #stageCanvas {
+      position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; display: block;
+    }
+
+    /* 880vh 滾動高度軌道 */
+    .scroll-track { position: relative; height: 880vh; pointer-events: none; z-index: 1; }
+
+    /* 右上角單一浮動毛玻璃控制膠囊 */
+    .control-capsule {
+      position: fixed; top: 18px; right: 24px; z-index: 50;
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px;
+      border-radius: 999px;
+      background: var(--glass);
+      backdrop-filter: blur(18px) saturate(150%);
+      -webkit-backdrop-filter: blur(18px) saturate(150%);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+    }
+    .cap-btn {
+      appearance: none; border: 1px solid transparent; border-radius: 999px;
+      background: rgba(255, 255, 255, 0.06); color: var(--text); cursor: pointer;
+      padding: 6px 13px; font: 600 0.83rem/1.2 var(--sans); white-space: nowrap;
+      transition: background 0.2s, border-color 0.2s, color 0.2s, box-shadow 0.2s;
+    }
+    .cap-btn:hover { border-color: rgba(var(--accent-rgb), 0.7); color: var(--accent); }
+    .cap-btn.is-active {
+      background: rgba(var(--accent-rgb), 0.22);
+      border-color: var(--accent); color: #ffffff;
+      box-shadow: 0 0 14px rgba(var(--accent-rgb), 0.35);
+    }
+    .cap-divider { width: 1px; height: 16px; background: rgba(255, 255, 255, 0.14); }
+    .cap-counter {
+      padding: 0 10px 0 6px; font: 700 0.82rem/1 var(--mono);
+      color: var(--accent); letter-spacing: 0.06em; white-space: nowrap;
+    }
+
+    /* 首屏極簡透明開場標題（無獨立黑底，隨滾動淡出） */
+    .intro-overlay {
+      position: fixed; inset: 0; z-index: 20; pointer-events: none;
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+      padding: 0 24px clamp(42px, 8vh, 84px); text-align: center;
+      transition: opacity 0.12s linear;
+    }
+    .intro-kicker {
+      font: 600 0.8rem/1 var(--mono); letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--accent); margin-bottom: 10px;
+      text-shadow: 0 0 14px rgba(var(--accent-rgb), 0.55);
+    }
+    .intro-title {
+      font-size: clamp(2.1rem, 5vw, 3.8rem); font-weight: 800; line-height: 1.12;
+      letter-spacing: -0.02em; margin-bottom: 10px;
+      text-shadow: 0 8px 34px rgba(0, 0, 0, 0.85);
+    }
+    .intro-sub {
+      max-width: 660px; font-size: clamp(0.98rem, 1.55vw, 1.2rem); color: #e2e8f0;
+      margin-bottom: 18px; text-shadow: 0 4px 18px rgba(0, 0, 0, 0.9);
+    }
+    .intro-cue {
+      pointer-events: auto; appearance: none; cursor: pointer;
+      display: inline-flex; align-items: center; gap: 8px; padding: 9px 18px;
+      border-radius: 999px; border: 1px solid rgba(var(--accent-rgb), 0.55);
+      background: rgba(9, 13, 25, 0.65); backdrop-filter: blur(12px);
+      color: #ffffff; font: 600 0.88rem/1 var(--mono); letter-spacing: 0.06em;
+      box-shadow: 0 0 22px rgba(var(--accent-rgb), 0.28);
+      animation: floatCue 2.1s ease-in-out infinite;
+    }
+    @keyframes floatCue { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5px); } }
+
+    /* 右側單一浮動毛玻璃小圖卡 */
+    .floating-card {
+      position: fixed; right: 28px; top: 50%; width: min(360px, 88vw); z-index: 30;
+      padding: 22px 22px 20px; border-radius: 20px;
+      background: var(--glass);
+      backdrop-filter: blur(20px) saturate(155%);
+      -webkit-backdrop-filter: blur(20px) saturate(155%);
+      border: 1px solid rgba(var(--accent-rgb), 0.34);
+      box-shadow: 0 22px 60px rgba(0, 0, 0, 0.58), 0 0 28px rgba(var(--accent-rgb), 0.12);
+      will-change: transform, opacity;
+    }
+    .card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+    .level-pill {
+      padding: 3px 10px; border-radius: 999px; font: 800 0.76rem/1.2 var(--mono);
+      background: var(--accent); color: #050811; letter-spacing: 0.06em;
+    }
+    .ref-text { font: 500 0.76rem/1.3 var(--mono); color: var(--muted); }
+    .card-title { font-size: 1.28rem; font-weight: 800; line-height: 1.3; margin-bottom: 8px; }
+    .card-modern {
+      font: 500 0.78rem/1.35 var(--mono); color: var(--accent);
+      background: rgba(var(--accent-rgb), 0.1);
+      border: 1px solid rgba(var(--accent-rgb), 0.24);
+      border-radius: 9px; padding: 5px 10px; margin-bottom: 12px;
+    }
+    .card-summary { font-size: 0.92rem; color: #e2e8f0; line-height: 1.66; margin-bottom: 12px; }
+    .card-takeaway {
+      border-left: 3px solid var(--accent); padding: 4px 0 4px 11px;
+      font-size: 0.87rem; font-weight: 600; color: #ffffff; line-height: 1.5;
+    }
+    .artifacts-box { margin-top: 14px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+    .artifacts-label {
+      font: 600 0.72rem/1 var(--mono); letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--muted); margin-bottom: 9px;
+    }
+    .artifacts-list { display: flex; flex-wrap: wrap; gap: 7px; }
+    .artifact-btn {
+      display: inline-flex; align-items: center; gap: 5px; text-decoration: none;
+      padding: 6px 11px; border-radius: 999px; font: 600 0.78rem/1.2 var(--sans);
+      transition: transform 0.15s, background 0.2s, border-color 0.2s, color 0.2s;
+    }
+    .artifact-btn:hover { transform: translateY(-1px); }
+    .artifact-btn.is-demo {
+      background: var(--accent); color: #050811; border: 1px solid var(--accent);
+    }
+    .artifact-btn.is-code {
+      background: rgba(255, 255, 255, 0.05); color: var(--text);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+    }
+    .artifact-btn.is-code:hover { border-color: var(--accent); color: var(--accent); }
+    .artifact-tag { font: 700 0.7rem/1 var(--mono); opacity: 0.85; }
+
+    /* 行動版：浮動小圖卡置於底部 */
+    @media (max-width: 899px) {
+      .control-capsule { top: 12px; right: 12px; padding: 5px 6px; gap: 4px; }
+      .cap-btn { padding: 5px 10px; font-size: 0.76rem; }
+      .cap-counter { font-size: 0.75rem; padding: 0 7px 0 4px; }
+      .floating-card {
+        left: 50%; right: auto; top: auto; bottom: 14px;
+        width: min(440px, 92vw); max-height: 44vh; overflow-y: auto;
+        padding: 16px 18px;
+      }
+      .card-title { font-size: 1.1rem; }
+      .card-summary { font-size: 0.86rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="top-progress" aria-hidden="true"><div id="progressFill" class="top-progress-fill"></div></div>
+  <canvas id="stageCanvas" aria-label="Nand2Tetris 八層架構動態畫布"></canvas>
+
+  <nav class="control-capsule" aria-label="導覽控制列">
+    <button id="modeBtn" class="cap-btn" type="button">正述：電 → 畫面</button>
+    <button id="autoBtn" class="cap-btn" type="button">自動導覽 28s</button>
+    <span class="cap-divider" aria-hidden="true"></span>
+    <span id="stepCounter" class="cap-counter">01 / 08</span>
+  </nav>
+
+  <header id="introOverlay" class="intro-overlay">
+    <div class="intro-kicker">Nand2Tetris · 從被動使用工具與 AI，進化為親手創造工具</div>
+    <h1 class="intro-title">從電到無限畫面</h1>
+    <p class="intro-sub">起點是插座裡的電，終點是你眼前這張自己造出來的 HTML</p>
+    <button id="introStartBtn" class="intro-cue" type="button">向下滾動 / 開始導覽 ↓</button>
+  </header>
+
+  <aside id="floatingCard" class="floating-card" aria-live="polite"></aside>
+  <div id="scrollTrack" class="scroll-track" aria-hidden="true"></div>
+
+  <script src="./stages.js" defer></script>
+  <script src="./scenes.js" defer></script>
+  <script src="./app.js" defer></script>
+</body>
+</html>
