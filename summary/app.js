@@ -5,7 +5,7 @@
   const TOUR_MS = 28000;
   const ZOOM_START = 0.78;
   const state = { mode: 'forward', autoPlaying: false };
-  const view = { w: 1280, h: 720, dpr: 1, cardStageId: null, stepText: '' };
+  const view = { w: 1280, h: 720, dpr: 1, cardStageId: null, hudStageId: null, hudTimer: 0, stepText: '' };
   const tour = { startTime: 0, startY: 0, targetY: 0, duration: TOUR_MS };
 
   const $ = (id) => document.getElementById(id);
@@ -13,6 +13,9 @@
   const canvas = $('stageCanvas');
   const ctx = canvas.getContext('2d');
   const progressFill = $('progressFill');
+  const signalHud = $('signalHud');
+  const hudTier = $('hudTier');
+  const hudSignal = $('hudSignal');
   const modeBtn = $('modeBtn');
   const autoBtn = $('autoBtn');
   const stepCounter = $('stepCounter');
@@ -84,6 +87,19 @@
     }
   }
 
+  function updateSignalHud(stage) {
+    if (!stage || view.hudStageId === stage.id) return;
+    const isInitial = view.hudStageId === null;
+    view.hudStageId = stage.id;
+    hudTier.textContent = stage.courseTier || '';
+    hudSignal.textContent = stage.signalTrace || '';
+    if (!isInitial) {
+      signalHud.classList.add('is-flash');
+      clearTimeout(view.hudTimer);
+      view.hudTimer = setTimeout(() => signalHud.classList.remove('is-flash'), 420);
+    }
+  }
+
   function applyThemeRgb(rgb) {
     const r = Math.round(rgb[0]), g = Math.round(rgb[1]), b = Math.round(rgb[2]);
     rootStyle.setProperty('--accent', `rgb(${r},${g},${b})`);
@@ -125,6 +141,7 @@
     const atTop = window.scrollY < 48;
     state.mode = state.mode === 'forward' ? 'reverse' : 'forward';
     view.cardStageId = null;
+    view.hudStageId = null;
     updateModeLabel();
     if (!atTop) window.scrollTo(0, clamp(maxY - window.scrollY, 0, maxY));
   }
@@ -207,13 +224,14 @@
     const isZooming = Boolean(next && localP >= ZOOM_START);
     const zt = isZooming ? easeInOutCubic(clamp((localP - ZOOM_START) / (1 - ZOOM_START), 0, 1)) : 0;
 
-    /* 進度計數與右側浮動圖卡同步 */
+    /* 進度計數、左上角訊號 HUD 與右側浮動圖卡同步 */
     const dispIdx = isZooming && zt > 0.55 ? idx + 1 : idx;
     const stepStr = `${String(dispIdx + 1).padStart(2, '0')} / ${String(n).padStart(2, '0')}`;
     if (view.stepText !== stepStr) {
       view.stepText = stepStr;
       stepCounter.textContent = stepStr;
     }
+    updateSignalHud(stages[dispIdx]);
     renderCardContent(cur);
     updateCardPose(idx, n, localP, globalP);
 
@@ -222,18 +240,21 @@
     const cy = view.w >= 900 ? view.h * 0.5 : view.h * 0.33;
     const t = now * 0.001;
 
+    /* 繪製順序：1. 環境光暈 → 2. 共用視差背景粒子 → 3. 當前／下一層 Z 軸轉場與雙向流光 */
     const rgbA = cur.rgb;
     const rgbB = next ? next.rgb : cur.rgb;
     const blendedRgb = window.N2T_FX.drawAmbient(ctx, view.w, view.h, cx, cy, rgbA, rgbB, zt, t);
+    window.N2T_FX.drawBackdrop(ctx, view.w, view.h, cx, cy, globalP, blendedRgb, t);
     applyThemeRgb(blendedRgb);
 
     if (isZooming) {
       const isFwd = state.mode === 'forward';
-      const outScale = lerp(1.0, isFwd ? 2.6 : 0.32, zt);
-      const inScale = lerp(isFwd ? 0.32 : 2.6, 1.0, zt);
+      /* 正述(電→HTML)：拉遠縮小封裝 (1→0.32, 2.6→1, 'out')；倒述(HTML→電)：放大深入拆解 (1→2.6, 0.32→1, 'in') */
+      const outScale = isFwd ? 1 - 0.68 * zt : 1 + 1.6 * zt;
+      const inScale = isFwd ? 2.6 - 1.6 * zt : 0.32 + 0.68 * zt;
       drawSceneZoomed(cur, cx, cy, 1, t, outScale, 1 - zt);
       drawSceneZoomed(next, cx, cy, 0, t, inScale, zt);
-      window.N2T_FX.drawWarp(ctx, view.w, view.h, cx, cy, zt, isFwd ? 1 : -1, blendedRgb);
+      window.N2T_FX.drawWarp(ctx, view.w, view.h, cx, cy, zt, isFwd ? 'out' : 'in', blendedRgb);
     } else {
       const sceneP = next ? clamp(localP / ZOOM_START, 0, 1) : localP;
       drawSceneZoomed(cur, cx, cy, sceneP, t, 1, 1);
